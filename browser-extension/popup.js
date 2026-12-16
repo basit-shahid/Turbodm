@@ -5,6 +5,15 @@ const $ = id => document.getElementById(id);
   const status = await chrome.runtime.sendMessage({ type: 'turbodm-status' });
   document.documentElement.dataset.theme = saved.theme || status.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
   $('status').textContent = status.online ? `Desktop connected — v${status.version}` : 'Desktop offline — open TurboDM';
+  const diagnostics = await chrome.runtime.sendMessage({ type: 'turbodm-diagnostics' });
+  const list = $('diagnostics');
+  list.replaceChildren();
+  if (!diagnostics.length) list.append(Object.assign(document.createElement('li'), { textContent: 'None recorded yet.' }));
+  for (const entry of diagnostics) {
+    const item = document.createElement('li');
+    item.textContent = `${new Date(entry.time).toLocaleTimeString()} · ${entry.stage} · ${entry.host} · ${entry.detail}`;
+    list.append(item);
+  }
 })();
 $('enabled').onchange = () => chrome.storage.local.set({ enabled: $('enabled').checked });
 $('theme').onclick = () => { const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = theme; chrome.storage.local.set({ theme }); };

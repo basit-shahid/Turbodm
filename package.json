@@ -14,6 +14,7 @@
     "prebuild": "node scripts/prepare-build.mjs",
     "prerebuild": "node scripts/prepare-build.mjs",
     "test:browser-integration": "node scripts/test-browser-integration.js",
+    "test:media-routing": "node scripts/test-media-routing.js",
     "test:browser-dialog": "node scripts/test-browser-dialog.mjs"
   },
   "keywords": [
