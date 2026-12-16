@@ -40,6 +40,9 @@ async function sendToTurboDM(url, fileName) {
 function isDownloadLink(anchor) {
   if (!anchor) return false;
   if (anchor.hasAttribute('download')) return /^(https?:|blob:|data:)/i.test(anchor.href);
+  // Blob/data anchors are the common chatbot export pattern. Only this
+  // explicit anchor click is intercepted; page navigation remains untouched.
+  if (/^(blob:|data:)/i.test(anchor.href || '')) return true;
   try {
     const url = new URL(anchor.href);
     return /^https?:$/.test(url.protocol) && (/\.(zip|rar|7z|tar|gz|exe|msi|dmg|deb|apk|pdf|docx?|xlsx?|pptx?|csv|txt|json|mp[34]|mkv|webm|wav|flac)(?:$)/i.test(url.pathname) || /\/download(?:\/|$)/i.test(url.pathname) || url.searchParams.has('download'));
@@ -104,7 +107,7 @@ function createOverlayButton(videoElement) {
     e.preventDefault();
     e.stopPropagation();
     const host = window.location.hostname.toLowerCase();
-    const preferPageUrl = ['youtube', 'twitter', 'x.com', 'tiktok', 'vimeo', 'twitch'].some(domain => host.includes(domain));
+    const preferPageUrl = ['youtube', 'twitter', 'x.com', 'tiktok', 'vimeo', 'twitch', 'linkedin', 'facebook', 'instagram'].some(domain => host.includes(domain));
     const urlToSend = preferPageUrl
       ? window.location.href
       : (videoElement.currentSrc || videoElement.src || window.location.href);

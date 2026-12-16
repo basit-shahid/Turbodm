@@ -3,6 +3,7 @@ const { app } = require('electron');
 const ytdlpExec = require('yt-dlp-exec');
 const fs = require('fs');
 const path = require('path');
+const { isKnownMediaPage, isMediaManifest, looksLikeDirectFile } = require('./media-url');
 
 function resolveBundledBinaryPath(packageName, relativePath) {
   const candidates = [];
@@ -72,6 +73,9 @@ class YtDlpEngine extends EventEmitter {
     this.mimeType = 'video/*';
     this.supportsRange = true; // yt-dlp auto resumes
     this.formatId = options.formatId || 'bestvideo+bestaudio/best';
+    this.headers = Object.fromEntries(Object.entries(options.headers || {}).filter(([key, value]) =>
+      /^(cookie|authorization|referer|origin|user-agent)$/i.test(key) && typeof value === 'string' && !/[\r\n]/.test(value)
+    ));
 
     this.subprocess = null;
     
@@ -100,11 +104,13 @@ class YtDlpEngine extends EventEmitter {
 
   async getFileInfo() {
     try {
+      const headers = this._ytDlpHeaders();
       const info = await getYtDlp()(this.url, { 
         dumpJson: true, 
         noWarnings: true,
         format: this.formatId,
-        ffmpegLocation: getFfmpegPath()
+        ffmpegLocation: getFfmpegPath(),
+        ...headers
       });
       this.fileName = `${info.title.replace(/[\\/:*?"<>|]/g, '')}.${info.ext}`;
       
@@ -144,6 +150,18 @@ class YtDlpEngine extends EventEmitter {
     }
   }
 
+  _ytDlpHeaders() {
+    // yt-dlp's add-header flag is global across extractor and CDN requests.
+    // Only forward cookies/auth for direct media URLs where the captured
+    // session belongs to the requested media host; never spray them across a
+    // page extractor's third-party hosts.
+    const allowCredentials = !isKnownMediaPage(this.url) && (isMediaManifest(this.url) || looksLikeDirectFile(this.url));
+    const addHeader = Object.entries(this.headers)
+      .filter(([name]) => allowCredentials || !/^(cookie|authorization)$/i.test(name))
+      .map(([name, value]) => `${name}: ${value}`);
+    return addHeader.length ? { addHeader } : {};
+  }
+
   async start() {
     if (this.status === 'downloading') return;
     
@@ -174,7 +192,8 @@ class YtDlpEngine extends EventEmitter {
         fragmentRetries: 10,
         concurrentFragments: 4,
         abortOnUnavailableFragments: true,
-        ffmpegLocation: getFfmpegPath()
+        ffmpegLocation: getFfmpegPath(),
+        ...this._ytDlpHeaders()
       });
 
       this.subprocess.stdout.on('data', (chunk) => this._parseProgress(chunk.toString()));

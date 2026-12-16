@@ -1,6 +1,7 @@
 const { EventEmitter } = require('events');
 const DownloadEngine = require('./download-engine');
 const YtDlpEngine = require('./ytdlp-engine');
+const { shouldUseMediaExtractor, shouldAttemptMediaExtractor } = require('./media-url');
 const Store = require('./store');
 const path = require('path');
 
@@ -139,12 +140,7 @@ class DownloadManager extends EventEmitter {
   }
 
   _isStreamingUrl(urlStr) {
-    try {
-      const parsed = new URL(urlStr);
-      const domain = parsed.hostname.replace('www.', '');
-      const streamingDomains = ['youtube.com', 'youtu.be', 'twitter.com', 'x.com', 'twitch.tv', 'vimeo.com', 'facebook.com', 'instagram.com', 'tiktok.com'];
-      return streamingDomains.includes(domain);
-    } catch { return false; }
+    return shouldUseMediaExtractor(urlStr);
   }
 
   async addDownload(url, options = {}) {
@@ -152,21 +148,33 @@ class DownloadManager extends EventEmitter {
     const requestedFileName = options.fileName || 'download';
     let savePath = options.savePath || buildDownloadSavePath(baseDownloadDir, requestedFileName);
 
-    const isStreaming = this._isStreamingUrl(url);
-    const EngineClass = isStreaming ? YtDlpEngine : DownloadEngine;
-
-    const engine = new EngineClass(url, savePath, {
+    const optionsForEngine = {
       connections: options.connections || this.defaultConnections,
       fileName: options.fileName,
       id: options.id,
       formatId: options.formatId,
       modePreference: options.modePreference || 'auto',
       headers: options.headers,
-    });
+    };
+
+    let isStreaming = this._isStreamingUrl(url);
+    let engine = new (isStreaming ? YtDlpEngine : DownloadEngine)(url, savePath, optionsForEngine);
 
     // Get file info first
     try {
-      const info = await engine.getFileInfo();
+      let info;
+      try { info = await engine.getFileInfo(); }
+      catch (error) {
+        if (isStreaming || !shouldAttemptMediaExtractor(url)) throw error;
+        isStreaming = true;
+        engine = new YtDlpEngine(url, savePath, optionsForEngine);
+        info = await engine.getFileInfo();
+      }
+      if (!isStreaming && shouldUseMediaExtractor(url, info)) {
+        isStreaming = true;
+        engine = new YtDlpEngine(url, savePath, optionsForEngine);
+        info = await engine.getFileInfo();
+      }
       // Use engine's updated savePath and fileName (which might have extensions now)
       engine.fileName = engine.fileName || info.fileName;
       engine.savePath = engine.savePath; // Sync if engine modified it internally (like YtDlpEngine does)

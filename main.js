@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, clipboard, dialog, shell, Tray, Menu, nativ
 const path = require('path');
 const DownloadManager = require('./src/download-manager');
 const DownloadEngine = require('./src/download-engine');
+const { shouldUseMediaExtractor, shouldAttemptMediaExtractor } = require('./src/media-url');
 
 let mainWindow;
 let tray;
@@ -202,22 +203,28 @@ function setupIPC() {
   });
 
   ipcMain.handle('get-file-info', async (_event, url, formatId, headers) => {
-    let isStreaming = false;
+    let isStreaming = shouldUseMediaExtractor(url);
+    let engine = isStreaming
+      ? new (require('./src/ytdlp-engine'))(url, '', { formatId, headers })
+      : new DownloadEngine(url, '', { formatId, headers });
+    let info;
     try {
-      const parsed = new URL(url);
-      const domain = parsed.hostname.replace('www.', '');
-      isStreaming = ['youtube.com', 'youtu.be', 'twitter.com', 'x.com', 'twitch.tv', 'vimeo.com', 'facebook.com', 'instagram.com', 'tiktok.com'].includes(domain);
-    } catch {}
-
-    const EngineClass = isStreaming ? require('./src/ytdlp-engine') : require('./src/download-engine');
-    const engine = new EngineClass(url, '', { formatId, headers });
-    try {
-      const info = await engine.getFileInfo();
-      info.isStreaming = isStreaming;
-      return info;
+      info = await engine.getFileInfo();
     } catch (err) {
-      return { error: err.message };
+      if (isStreaming || !shouldAttemptMediaExtractor(url)) return { error: err.message };
+      isStreaming = true;
+      engine = new (require('./src/ytdlp-engine'))(url, '', { formatId, headers });
+      try { info = await engine.getFileInfo(); }
+      catch (extractorError) { return { error: extractorError.message }; }
     }
+    if (!isStreaming && shouldUseMediaExtractor(url, info)) {
+      engine = new (require('./src/ytdlp-engine'))(url, '', { formatId, headers });
+      try { info = await engine.getFileInfo(); }
+      catch (err) { return { error: err.message }; }
+      isStreaming = true;
+    }
+    info.isStreaming = isStreaming;
+    return info;
   });
 
   ipcMain.handle('get-settings', () => {
@@ -276,9 +283,15 @@ if (process.defaultApp) {
 // Force Windows/Browsers to use the exact name "TurboDM" in permission dialogs
 if (process.platform === 'win32') {
   const { exec } = require('child_process');
-  exec('REG ADD "HKCU\\Software\\Classes\\turbodm\\Application" /v "ApplicationName" /t REG_SZ /d "TurboDM" /f', (err) => {
-    if (err) console.error('Failed to set ApplicationName registry key:', err);
-  });
+  try {
+    exec('REG ADD "HKCU\\Software\\Classes\\turbodm\\Application" /v "ApplicationName" /t REG_SZ /d "TurboDM" /f', (err) => {
+      if (err) console.error('Failed to set ApplicationName registry key:', err);
+    });
+  } catch (err) {
+    // The display name is cosmetic; blocked child-process creation must not
+    // prevent the download manager from starting.
+    console.error('Could not set the protocol display name:', err.message);
+  }
 }
 
 const gotTheLock = app.requestSingleInstanceLock();
